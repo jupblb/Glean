@@ -47,20 +47,33 @@
                     unmarkBroken;
                 in {
                   # folly-clib: the Haskell wrapper around folly C++ library.
-                  # Use the Hackage version with -f-bundled-folly so it picks up
-                  # our system folly via pkg-config.
+                  # Built from hsthrift git source with -f-bundled-folly so it
+                  # picks up our system folly via pkg-config.
+                  # The .cabal.in has __CPP_FILES__ / __H_FILES__ placeholders
+                  # (for bundled-folly mode) that break cabal parsing, so we
+                  # strip them.
                   folly-clib =
+                    let
+                      folly-clib-src = prev.runCommand "folly-clib-src" {} ''
+                        cp -r "${hsthrift}/folly-clib" "$out"
+                        chmod -R u+w "$out"
+                        sed \
+                          -e '/__CPP_FILES__/d' \
+                          -e '/__H_FILES__/d' \
+                          -e '/folly\/LICENSE/d' \
+                          -e '/fast_float/d' \
+                          "$out/folly-clib.cabal.in" > "$out/folly-clib.cabal"
+                      '';
+                    in
                     (overrideCabal (old: {
                       broken = false;
                     }) (hprev.callCabal2nixWithOptions "folly-clib"
-                      (prev.fetchzip {
-                        url = "mirror://hackage/folly-clib-20250713.1537/folly-clib-20250713.1537.tar.gz";
-                        sha256 = "sha256-pmiJ9TDn/TGs/DZwdkk0hl9rCyBjIeQfNDg6mTEMH40=";
-                      })
+                      folly-clib-src
                       "-f-bundled-folly"
                       { libfolly = folly-avx; }));
 
-                  # fb-util: utility libraries from Meta, built with +folly flag
+                  # fb-util: utility libraries from Meta, built with +folly flag.
+                  # Built from hsthrift git source.
                   fb-util =
                     (overrideCabal (old: {
                       jailbreak = true;
@@ -71,10 +84,7 @@
                         prev.glog
                       ];
                     }) (hprev.callCabal2nixWithOptions "fb-util"
-                      (prev.fetchzip {
-                        url = "mirror://hackage/fb-util-0.2.0.0/fb-util-0.2.0.0.tar.gz";
-                        sha256 = "sha256-4NFiV73AZ8YIwjqP03+n8HelIdM6McQXMzFNCyrLvJc=";
-                      })
+                      "${hsthrift}/common/util"
                       "-ffolly"
                       { })).overrideAttrs (old: {
                         NIX_CFLAGS_COMPILE =
