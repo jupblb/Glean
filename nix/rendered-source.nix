@@ -24,7 +24,7 @@ allow-newer: all
 package glean
     flags: -opt -fbthrift +use-folly-clib
            -clang-tests -hack-tests -typescript-tests -python-tests
-           -dotnet-tests -go-tests -rust-tests -java-lsif-tests -flow-tests
+           -dotnet-tests -java-lsif-tests -rust-tests -go-tests
 package lmdb-clib
     flags: -opt
 EOF

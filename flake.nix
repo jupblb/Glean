@@ -250,6 +250,7 @@
             gnumake m4 rsync pkg-config git
             ghcWithDeps cabal-install alex happy
             squashfsTools
+            flow
           ];
 
           doCheck = true;
@@ -273,7 +274,6 @@
             "-f-go-tests"
             "-f-rust-tests"
             "-f-java-lsif-tests"
-            "-f-flow-tests"
           ];
 
           configurePhase = ''
