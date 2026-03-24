@@ -148,8 +148,12 @@
       # and cabal.project rewritten to exclude hsthrift submodules.
       # This lets callCabal2nix/shellFor inspect the real .cabal at
       # eval time and removes source-shaping from configurePhase.
+      rustTestVendorDir = pkgs.rustPlatform.importCargoLock {
+        lockFile = ./glean/lang/rust-scip/tests/cases/xrefs/Cargo.lock;
+      };
+
       renderedSrc = import ./nix/rendered-source.nix {
-        inherit pkgs lib;
+        inherit pkgs lib rustTestVendorDir;
         src = ./.;
       };
 
@@ -279,6 +283,7 @@
             ghcWithDeps cabal-install alex happy
             squashfsTools scip-to-glean
             flow scip-go go
+            rust-analyzer cargo rustc
           ];
 
           doCheck = true;
@@ -300,7 +305,7 @@
             "-f-python-tests"
             "-f-dotnet-tests"
             "-fgo-tests"
-            "-f-rust-tests"
+            "-frust-tests"
             "-f-java-lsif-tests"
           ];
 
@@ -343,6 +348,11 @@ EOF
               run glean:glean-snapshot-go -- --replace-all
             cabal --project-file=cabal.project $CABAL_CONFIG_FLAGS \
               run glean:glass-regression-go -- --replace-all
+
+            # Re-gold Rust snapshots: the nixpkgs rust-analyzer version
+            # may produce different SCIP output than the stored snapshots.
+            cabal --project-file=cabal.project $CABAL_CONFIG_FLAGS \
+              run glean:glean-snapshot-rust-scip -- --replace-all
 
             runHook postBuild
           '';

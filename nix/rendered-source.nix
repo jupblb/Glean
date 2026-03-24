@@ -3,7 +3,7 @@
 # hsthrift submodule packages.  This lets Nix tooling (callCabal2nix,
 # shellFor) inspect the real .cabal file at evaluation time, and
 # removes the need for source-shaping in the build's configurePhase.
-{ pkgs, lib, src }:
+{ pkgs, lib, src, rustTestVendorDir }:
 
 pkgs.runCommand "glean-rendered-src" {
   nativeBuildInputs = with pkgs; [ gnumake m4 ];
@@ -24,7 +24,7 @@ allow-newer: all
 package glean
     flags: -opt -fbthrift +use-folly-clib
            -clang-tests -hack-tests -typescript-tests -python-tests
-           -dotnet-tests -java-lsif-tests -rust-tests +go-tests
+           -dotnet-tests -java-lsif-tests +rust-tests +go-tests
 package lmdb-clib
     flags: -opt
 EOF
@@ -48,6 +48,17 @@ EOF
   # PATH (provided by the separate scip-to-glean Nix derivation).
   find . -name '*.hs' -exec sed -i \
     's|glean/lang/scip/indexer/scip_to_glean/target/release/scip-to-glean|scip-to-glean|g' {} +
+
+  # Vendor Cargo dependencies for Rust SCIP test crate so
+  # rust-analyzer can build it inside the Nix sandbox.
+  mkdir -p $out/glean/lang/rust-scip/tests/cases/xrefs/.cargo
+  cat > $out/glean/lang/rust-scip/tests/cases/xrefs/.cargo/config.toml <<CARGO
+[source.crates-io]
+replace-with = "vendored"
+
+[source.vendored]
+directory = "${rustTestVendorDir}"
+CARGO
 
   # Remove Haskell regression/snapshot tests that need hie-indexer
   # to connect to a running Glean server with .hie files — not
