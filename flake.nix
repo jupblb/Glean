@@ -175,6 +175,7 @@
                 libunwind = null;
                 rocksdb = null;
                 xxHash = null;
+                gtest_main = null;
               };
             glean-lsp = self.callCabal2nix "glean-lsp"
               "${renderedSrc}/glean/lsp" {};
@@ -190,7 +191,8 @@
         let
           collectHaskellDeps = drv:
             (drv.getCabalDeps.libraryHaskellDepends or [])
-            ++ (drv.getCabalDeps.executableHaskellDepends or []);
+            ++ (drv.getCabalDeps.executableHaskellDepends or [])
+            ++ (drv.getCabalDeps.testHaskellDepends or []);
           allDeps = lib.unique (
             collectHaskellDeps hsPkgs.glean
             ++ collectHaskellDeps hsPkgs.glean-lsp
@@ -224,6 +226,7 @@
         double-conversion
         libevent
         snappy
+        gtest
       ];
 
       # Workarounds for glog/gflags header issues
@@ -246,7 +249,10 @@
           nativeBuildInputs = with pkgs; [
             gnumake m4 rsync pkg-config git
             ghcWithDeps cabal-install alex happy
+            squashfsTools
           ];
+
+          doCheck = true;
 
           buildInputs = systemDeps;
 
@@ -256,7 +262,6 @@
           # hsthrift from source.
           THRIFT_COMPILE = "${hsPkgs.thrift-compiler}/bin/thrift-compiler";
 
-          # Cabal flags: disable tests, use folly-clib, disable fbthrift
           CABAL_CONFIG_FLAGS = lib.concatStringsSep " " [
             "-fuse-folly-clib"
             "-f-fbthrift"
@@ -301,7 +306,16 @@ EOF
             # Build glean itself
             make glean
 
+            # Pre-build test components so `cabal test` only runs them
+            cabal --project-file=cabal.project $CABAL_CONFIG_FLAGS build glean:tests
+
             runHook postBuild
+          '';
+
+          checkPhase = ''
+            runHook preCheck
+            make test
+            runHook postCheck
           '';
 
           installPhase = ''

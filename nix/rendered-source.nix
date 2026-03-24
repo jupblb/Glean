@@ -18,11 +18,13 @@ pkgs.runCommand "glean-rendered-src" {
 
   # Nix-specific overrides in cabal.project.local
   cat > cabal.project.local <<'EOF'
-tests: False
+tests: True
 allow-newer: all
 
 package glean
     flags: -opt -fbthrift +use-folly-clib
+           -clang-tests -hack-tests -typescript-tests -python-tests
+           -dotnet-tests -go-tests -rust-tests -java-lsif-tests -flow-tests
 package lmdb-clib
     flags: -opt
 EOF
@@ -39,7 +41,14 @@ EOF
   chmod u+w glean.cabal
   substituteInPlace glean.cabal \
     --replace-fail "libglog," "" \
-    --replace-fail "build-tool-depends: alex:alex, happy:happy" "" \
-    --replace-fail "pkgconfig-depends: gtest_main" ""
+    --replace-fail "build-tool-depends: alex:alex, happy:happy" ""
+
+  # Remove Haskell regression/snapshot tests that need hie-indexer
+  # to connect to a running Glean server with .hie files — not
+  # feasible inside the Nix sandbox.
+  sed -i '/^test-suite glean-snapshot-haskell$/,/^$/d' glean.cabal
+  sed -i '/^test-suite glean-snapshot-codemarkup-haskell$/,/^$/d' glean.cabal
+  sed -i '/^test-suite glass-regression-haskell$/,/^$/d' glean.cabal
+
   chmod u-w glean.cabal
 ''
