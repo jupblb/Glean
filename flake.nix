@@ -153,6 +153,32 @@
         src = ./.;
       };
 
+      # scip-to-glean: Rust binary that converts SCIP protobuf to
+      # Glean JSON facts.  Used by go, rust, and typescript test suites.
+      scip-to-glean = pkgs.rustPlatform.buildRustPackage {
+        pname = "scip-to-glean";
+        version = "0.1.0";
+        src = ./glean/lang/scip/indexer/scip_to_glean;
+        cargoLock.lockFile = ./glean/lang/scip/indexer/scip_to_glean/Cargo.lock;
+        nativeBuildInputs = [ pkgs.protobuf ];
+      };
+
+      # scip-go pinned to v0.1.18 to match the stored test snapshots.
+      # The upstream CI uses @latest, and the snapshots were last
+      # regenerated around Sept 2024 when v0.1.18 was the latest.
+      scip-go = pkgs.buildGoModule rec {
+        pname = "scip-go";
+        version = "0.1.18";
+        src = pkgs.fetchFromGitHub {
+          owner = "sourcegraph";
+          repo = "scip-go";
+          rev = "v${version}";
+          hash = "sha256-2m+l0xfaKZTeEvvZtHRZXceL/5d/0dSKlTD6u9ndPDY=";
+        };
+        vendorHash = null;
+        subPackages = [ "cmd/scip-go" ];
+      };
+
       # Haskell package set with local packages registered so shellFor
       # can derive the full dependency environment automatically.
       # The packages themselves are never built by Nix — only their
@@ -249,7 +275,7 @@
           nativeBuildInputs = with pkgs; [
             gnumake m4 rsync pkg-config git
             ghcWithDeps cabal-install alex happy
-            squashfsTools
+            squashfsTools scip-to-glean
             flow
           ];
 

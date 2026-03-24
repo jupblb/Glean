@@ -43,6 +43,12 @@ EOF
     --replace-fail "libglog," "" \
     --replace-fail "build-tool-depends: alex:alex, happy:happy" ""
 
+  # SCIP-based tests hardcode the in-tree cargo build path for
+  # scip-to-glean; rewrite to just the binary name so it's found on
+  # PATH (provided by the separate scip-to-glean Nix derivation).
+  find . -name '*.hs' -exec sed -i \
+    's|glean/lang/scip/indexer/scip_to_glean/target/release/scip-to-glean|scip-to-glean|g' {} +
+
   # Remove Haskell regression/snapshot tests that need hie-indexer
   # to connect to a running Glean server with .hie files — not
   # feasible inside the Nix sandbox.
