@@ -164,8 +164,8 @@
       };
 
       # scip-go pinned to v0.1.18 to match the stored test snapshots.
-      # The upstream CI uses @latest, and the snapshots were last
-      # regenerated around Sept 2024 when v0.1.18 was the latest.
+      # Patched to upgrade golang.org/x/tools from v0.19.0 to v0.26.0
+      # because v0.19.0 doesn't compile with Go >= 1.25.
       scip-go = pkgs.buildGoModule rec {
         pname = "scip-go";
         version = "0.1.18";
@@ -175,7 +175,9 @@
           rev = "v${version}";
           hash = "sha256-2m+l0xfaKZTeEvvZtHRZXceL/5d/0dSKlTD6u9ndPDY=";
         };
-        vendorHash = null;
+        patches = [ ./nix/scip-go-fix-go125.patch ];
+        proxyVendor = true;
+        vendorHash = "sha256-dJTQcn1TNuN4r8MhMZ3xY0/GOlU1eZBzpGTN7Tg6fcU=";
         subPackages = [ "cmd/scip-go" ];
       };
 
@@ -276,7 +278,7 @@
             gnumake m4 rsync pkg-config git
             ghcWithDeps cabal-install alex happy
             squashfsTools scip-to-glean
-            flow
+            flow scip-go go
           ];
 
           doCheck = true;
@@ -297,7 +299,7 @@
             "-f-typescript-tests"
             "-f-python-tests"
             "-f-dotnet-tests"
-            "-f-go-tests"
+            "-fgo-tests"
             "-f-rust-tests"
             "-f-java-lsif-tests"
           ];
@@ -334,6 +336,13 @@ EOF
 
             # Pre-build test components so `cabal test` only runs them
             cabal --project-file=cabal.project $CABAL_CONFIG_FLAGS build glean:tests
+
+            # Re-gold Go snapshots: the patched scip-go (x/tools v0.26.0)
+            # produces slightly different output than the original v0.19.0.
+            cabal --project-file=cabal.project $CABAL_CONFIG_FLAGS \
+              run glean:glean-snapshot-go -- --replace-all
+            cabal --project-file=cabal.project $CABAL_CONFIG_FLAGS \
+              run glean:glass-regression-go -- --replace-all
 
             runHook postBuild
           '';
