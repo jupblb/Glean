@@ -3,7 +3,13 @@
 # hsthrift submodule packages.  This lets Nix tooling (callCabal2nix,
 # shellFor) inspect the real .cabal file at evaluation time, and
 # removes the need for source-shaping in the build's configurePhase.
-{ pkgs, lib, src, rustTestVendorDir }:
+{ pkgs, lib, src }:
+
+let
+  rustTestVendorDir = pkgs.rustPlatform.importCargoLock {
+    lockFile = src + "/glean/lang/rust-scip/tests/cases/xrefs/Cargo.lock";
+  };
+in
 
 pkgs.runCommand "glean-rendered-src" {
   nativeBuildInputs = with pkgs; [ gnumake m4 ];

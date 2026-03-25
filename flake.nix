@@ -151,12 +151,8 @@
       # and cabal.project rewritten to exclude hsthrift submodules.
       # This lets callCabal2nix/shellFor inspect the real .cabal at
       # eval time and removes source-shaping from configurePhase.
-      rustTestVendorDir = pkgs.rustPlatform.importCargoLock {
-        lockFile = ./glean/lang/rust-scip/tests/cases/xrefs/Cargo.lock;
-      };
-
       renderedSrc = import ./nix/rendered-source.nix {
-        inherit pkgs lib rustTestVendorDir;
+        inherit pkgs lib;
         src = ./.;
       };
 
