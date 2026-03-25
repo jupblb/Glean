@@ -66,10 +66,24 @@
 
         };
 
+      # Nix-specific Cabal overrides.  Defined once and shared between
+      # haskell.nix (solver) and the mkDerivation build (via the file
+      # written into renderedSrc).
+      cabalProjectLocal = ''
+        allow-newer: all
+
+        package glean
+            flags: +use-folly-clib -s3-support
+                   -clang-tests -hack-tests -typescript-tests -python-tests
+                   -dotnet-tests -java-lsif-tests +rust-tests +go-tests
+        package folly-clib
+            flags: -bundled-folly
+      '';
+
       # Rendered source tree: glean.cabal generated from glean.cabal.in,
       # hsthrift symlinked in so cabal.project package paths resolve.
       renderedSrc = import ./nix/rendered-source.nix {
-        inherit pkgs lib hsthrift;
+        inherit pkgs lib hsthrift cabalProjectLocal;
         src = ./.;
       };
 
@@ -78,6 +92,7 @@
       # management and dev shell; the actual glean build is a
       # mkDerivation that drives make/cabal.
       project = pkgs.haskell-nix.cabalProject' {
+        inherit cabalProjectLocal;
         src = renderedSrc;
         compiler-nix-name = "ghc96";
 
@@ -206,6 +221,23 @@
         "-Wno-stringop-overflow"
       ];
 
+      # Vendor Cargo dependencies for Rust SCIP test crate so
+      # rust-analyzer can build it inside the Nix sandbox.
+      rustTestVendorDir = pkgs.rustPlatform.importCargoLock {
+        lockFile = ./glean/lang/rust-scip/tests/cases/xrefs/Cargo.lock;
+      };
+      rustTestCargoConfig = pkgs.writeText "cargo-config.toml" ''
+        [source.crates-io]
+        replace-with = "vendored"
+
+        [source.vendored]
+        directory = "${rustTestVendorDir}"
+      '';
+
+      cabalConfig = pkgs.writeText "cabal-config" ''
+        nix: True
+      '';
+
       thrift-compiler = project.hsPkgs.thrift-compiler.components.exes.thrift-compiler;
     in {
       overlays.default = overlay;
@@ -245,16 +277,26 @@
 
             export HOME="$TMPDIR/home"
             mkdir -p "$HOME/.config/cabal"
-
-            # Create cabal config that works offline in the Nix sandbox.
-            cat > "$HOME/.config/cabal/config" << 'EOF'
-nix: True
-EOF
+            cp ${cabalConfig} "$HOME/.config/cabal/config"
 
             # Remove hsthrift packages from cabal.project — they're
             # pre-built in the GHC package db via haskell.nix.
             chmod u+w cabal.project
             sed -i '/hsthrift\//d' cabal.project
+
+            # Fix folly API rename: available_concurrency → hardware_concurrency
+            substituteInPlace glean/rts/cache.h \
+              --replace-fail "available_concurrency" "hardware_concurrency"
+
+            # SCIP-based tests hardcode the in-tree cargo build path for
+            # scip-to-glean; rewrite to just the binary name so it's found
+            # on PATH (provided by the separate scip-to-glean Nix package).
+            find . -name '*.hs' -exec sed -i \
+              's|glean/lang/scip/indexer/scip_to_glean/target/release/scip-to-glean|scip-to-glean|g' {} +
+
+            # Vendor Cargo deps for Rust SCIP test crate (sandbox has no network).
+            mkdir -p glean/lang/rust-scip/tests/cases/xrefs/.cargo
+            cp ${rustTestCargoConfig} glean/lang/rust-scip/tests/cases/xrefs/.cargo/config.toml
 
             runHook postConfigure
           '';
