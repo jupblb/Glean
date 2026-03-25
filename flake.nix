@@ -2,15 +2,37 @@
   description = "Glean - a system for collecting, deriving and working with facts about source code";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    # Use haskell.nix's pinned nixpkgs-unstable to avoid
+    # incompatibilities between newer nixpkgs and haskell.nix overlays.
+    haskellNix.url = "github:input-output-hk/haskell.nix";
+    nixpkgs.follows = "haskellNix/nixpkgs-unstable";
   };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, haskellNix }:
     let
       system = "x86_64-linux";
       lib = nixpkgs.lib;
 
-      hsthrift = nixpkgs.legacyPackages.${system}.fetchFromGitHub {
+      pkgs = import nixpkgs {
+        inherit system;
+        inherit (haskellNix) config;
+        overlays = [
+          haskellNix.overlay
+          # Add pkg-config mappings missing from haskell.nix and
+          # redirect libfolly to our AVX-enabled folly build.
+          (final: prev: {
+            haskell-nix = prev.haskell-nix // {
+              extraPkgconfigMappings = (prev.haskell-nix.extraPkgconfigMappings or {}) // {
+                "rocksdb" = [ "rocksdb" ];
+                "libfolly" = [ "folly-avx" ];
+              };
+            };
+          })
+          overlay
+        ];
+      };
+
+      hsthrift = pkgs.fetchFromGitHub {
         owner = "facebookincubator";
         repo = "hsthrift";
         rev = "d78ab394e952d3900a88d5e1ea6434ff592f40e1";
@@ -37,124 +59,94 @@
         in {
           inherit folly-avx;
 
-          haskell = prev.haskell // {
-            packageOverrides = lib.composeExtensions
-              prev.haskell.packageOverrides
-              (hfinal: hprev:
-                let
-                  inherit (prev.haskell.lib.compose) overrideCabal;
-                  inherit (prev.haskell.lib) doJailbreak dontCheck
-                    unmarkBroken;
-                in {
-                  # folly-clib: the Haskell wrapper around folly C++ library.
-                  # Built from hsthrift git source with -f-bundled-folly so it
-                  # picks up our system folly via pkg-config.
-                  # The .cabal.in has __CPP_FILES__ / __H_FILES__ placeholders
-                  # (for bundled-folly mode) that break cabal parsing, so we
-                  # strip them.
-                  folly-clib =
-                    let
-                      folly-clib-src = prev.runCommand "folly-clib-src" {} ''
-                        cp -r "${hsthrift}/folly-clib" "$out"
-                        chmod -R u+w "$out"
-                        sed \
-                          -e '/__CPP_FILES__/d' \
-                          -e '/__H_FILES__/d' \
-                          -e '/folly\/LICENSE/d' \
-                          -e '/fast_float/d' \
-                          "$out/folly-clib.cabal.in" > "$out/folly-clib.cabal"
-                      '';
-                    in
-                    (unmarkBroken (hprev.callCabal2nixWithOptions "folly-clib"
-                      folly-clib-src
-                      "-f-bundled-folly"
-                      { libfolly = folly-avx; }));
+          # libatomic is provided by GCC — no separate nixpkgs package.
+          # haskell.nix needs this alias for glean's extra-libraries: atomic.
+          atomic = null;
 
-                  # fb-util: utility libraries from Meta, built with +folly flag.
-                  # Built from hsthrift git source.
-                  fb-util =
-                    unmarkBroken (dontCheck (doJailbreak
-                    ((overrideCabal (old: {
-                      librarySystemDepends = (old.librarySystemDepends or [ ]) ++ [
-                        folly-avx
-                        prev.glog
-                      ];
-                    }) (hprev.callCabal2nixWithOptions "fb-util"
-                      "${hsthrift}/common/util"
-                      "-ffolly"
-                      { })).overrideAttrs (old: {
-                        NIX_CFLAGS_COMPILE =
-                          "${old.NIX_CFLAGS_COMPILE or ""} "
-                          + "-DGFLAGS_IS_A_DLL=0 -DGLOG_USE_GLOG_EXPORT "
-                          + "-DGLOG_USE_GFLAGS -lglog";
-                        postPatch = ''
-                          ${old.postPatch or ""}
-                          substituteInPlace ./fb-util.cabal \
-                            --replace-fail "libglog," "libfolly," \
-                            --replace-fail "g++" "c++"
-                          substituteInPlace ./Util/AsanAlloc.cpp \
-                            --replace-fail "#include <malloc.h>" "#include <stdlib.h>"
-                        '';
-                      }))));
 
-                  # hsthrift ecosystem: use Hackage versions where
-                  # possible, git source where needed.
-                  fb-stubs = unmarkBroken (doJailbreak hprev.fb-stubs);
-                  mangle = doJailbreak hprev.mangle;
-                  thrift-lib = dontCheck (doJailbreak hprev.thrift-lib);
-                  thrift-haxl = dontCheck (doJailbreak hprev.thrift-haxl);
-
-                  # thrift-compiler from git: the nixpkgs version (0.2.0.0)
-                  # doesn't support `package` syntax used in Glean's
-                  # .thrift files.
-                  thrift-compiler = dontCheck (doJailbreak
-                    (hprev.callCabal2nix "thrift-compiler"
-                      "${hsthrift}/compiler" { }));
-
-                  # thrift-http from git: Glean uses the `middleware`
-                  # field in ServerOptions which was added after the
-                  # Hackage 0.2.0.0 release.
-                  thrift-http = dontCheck (doJailbreak (overrideCabal (old: {
-                    # Remove test-lib sublibrary which needs generated
-                    # thrift code not present in the git source.
-                    postPatch = ''
-                      ${old.postPatch or ""}
-                      sed -i '/^library test-lib/,/^[^ ]/{ /^[^ ]/!d; /^library test-lib/d; }' thrift-http.cabal
-                      sed -i '/^test-suite/,/^[^ ]/{ /^[^ ]/!d; /^test-suite/d; }' thrift-http.cabal
-                    '';
-                  }) (hprev.callCabal2nix "thrift-http"
-                    "${hsthrift}/http" { })));
-
-                  haskell-names = unmarkBroken (dontCheck (doJailbreak hprev.haskell-names));
-
-                  # async 2.2.6 added Control.Concurrent.Stream which
-                  # conflicts with fb-util's module of the same name.
-                  # Patch it out rather than downgrading (callHackage
-                  # triggers infinite recursion).
-                  async = dontCheck (overrideCabal (old: {
-                    postPatch = ''
-                      ${old.postPatch or ""}
-                      sed -i '/Control\.Concurrent\.Stream/d' async.cabal
-                      rm -f Control/Concurrent/Stream.hs
-                    '';
-                  }) hprev.async);
-                });
-          };
         };
 
-      pkgs = import nixpkgs {
-        inherit system;
-        overlays = [ overlay ];
-      };
-
-      # Rendered source tree: glean.cabal generated from glean.cabal.in
-      # and cabal.project rewritten to exclude hsthrift submodules.
-      # This lets callCabal2nix/shellFor inspect the real .cabal at
-      # eval time and removes source-shaping from configurePhase.
+      # Rendered source tree: glean.cabal generated from glean.cabal.in,
+      # hsthrift symlinked in so cabal.project package paths resolve.
       renderedSrc = import ./nix/rendered-source.nix {
-        inherit pkgs lib;
+        inherit pkgs lib hsthrift;
         src = ./.;
       };
+
+      # haskell.nix project — uses Cabal's solver over the full
+      # package set (glean + hsthrift).  Only used for dependency
+      # management and dev shell; the actual glean build is a
+      # mkDerivation that drives make/cabal.
+      project = pkgs.haskell-nix.cabalProject' {
+        src = renderedSrc;
+        compiler-nix-name = "ghc96";
+
+        modules = [
+          # ── fb-util overrides ──────────────────────────────────
+          {
+            packages.fb-util = {
+              # glog doesn't ship pkg-config files in nixpkgs; wire
+              # it as a system dep and via compiler/linker flags.
+              components.library = {
+                libs = lib.mkForce [
+                  pkgs.folly-avx
+                  pkgs.glog
+                  pkgs.double-conversion
+                ];
+                ghcOptions = [
+                  "-optl=-lglog"
+                ];
+                preBuild = ''
+                  export NIX_CFLAGS_COMPILE="''${NIX_CFLAGS_COMPILE:-} -DGFLAGS_IS_A_DLL=0 -DGLOG_USE_GLOG_EXPORT -DGLOG_USE_GFLAGS"
+                '';
+              };
+              postPatch = ''
+                substituteInPlace ./fb-util.cabal \
+                  --replace-fail "libglog," "libfolly," \
+                  --replace-fail "g++" "c++"
+                substituteInPlace ./Util/AsanAlloc.cpp \
+                  --replace-fail "#include <malloc.h>" "#include <stdlib.h>"
+                substituteInPlace ./cpp/EventBaseDataplane.cpp \
+                  --replace-fail "available_concurrency" "hardware_concurrency"
+              '';
+            };
+          }
+          # ── thrift-http: strip test-lib sublibrary ─────────────
+          {
+            packages.thrift-http = {
+              postPatch = ''
+                sed -i '/^library test-lib/,/^[^ ]/{ /^[^ ]/!d; /^library test-lib/d; }' thrift-http.cabal
+                sed -i '/^test-suite/,/^[^ ]/{ /^[^ ]/!d; /^test-suite/d; }' thrift-http.cabal
+              '';
+              doCheck = false;
+            };
+          }
+          # ── async: remove Control.Concurrent.Stream ────────────
+          # (conflicts with fb-util's module of the same name)
+          {
+            packages.async = {
+              postPatch = ''
+                sed -i '/Control\.Concurrent\.Stream/d' async.cabal
+                rm -f Control/Concurrent/Stream.hs
+              '';
+              doCheck = false;
+            };
+          }
+          # ── Global settings ────────────────────────────────────
+          {
+            packages.thrift-compiler.doCheck = false;
+          }
+        ];
+      };
+
+      # GHC with all Haskell dependencies pre-installed, derived
+      # from the haskell.nix project's dependency closure.
+      # We use shellFor to get the right GHC — it handles filtering
+      # out packages without library components automatically.
+      ghcWithDeps = (project.shellFor {
+        packages = ps: [ ps.glean ps.glean-lsp ];
+        withHoogle = false;
+      }).ghc;
 
       # scip-to-glean: Rust binary that converts SCIP protobuf to
       # Glean JSON facts.  Used by go, rust, and typescript test suites.
@@ -183,61 +175,6 @@
         vendorHash = "sha256-dJTQcn1TNuN4r8MhMZ3xY0/GOlU1eZBzpGTN7Tg6fcU=";
         subPackages = [ "cmd/scip-go" ];
       };
-
-      # Haskell package set with local packages registered so shellFor
-      # can derive the full dependency environment automatically.
-      # The packages themselves are never built by Nix — only their
-      # dependency metadata (getCabalDeps) is used.
-      hsPkgs = pkgs.haskell.packages.ghc96.override (old: {
-        overrides = lib.composeExtensions
-          (old.overrides or (_: _: {}))
-          (self: super: {
-            lmdb-clib = self.callCabal2nix "lmdb-clib"
-              "${renderedSrc}/glean/lmdb-clib" {};
-            glean = self.callCabal2nixWithOptions "glean" renderedSrc
-              "-fuse-folly-clib -f-opt -f-fbthrift" {
-                # System/pkg-config deps that cabal2nix puts in the
-                # function signature but aren't Haskell packages.
-                # Provided via buildInputs in the final derivation.
-                atomic = null;
-                fmt = null;
-                gflags = null;
-                icu = null;
-                libunwind = null;
-                rocksdb = null;
-                xxHash = null;
-                gtest_main = null;
-              };
-            glean-lsp = self.callCabal2nix "glean-lsp"
-              "${renderedSrc}/glean/lsp" {};
-          });
-      });
-
-      # GHC with all Haskell dependencies pre-installed in its
-      # package db.  Derived automatically from the rendered
-      # glean.cabal — no manual dependency list needed.
-      # We use getCabalDeps to extract the dep lists from the
-      # cabal2nix-generated metadata without building glean itself.
-      gleanDeps =
-        let
-          collectHaskellDeps = drv:
-            (drv.getCabalDeps.libraryHaskellDepends or [])
-            ++ (drv.getCabalDeps.executableHaskellDepends or [])
-            ++ (drv.getCabalDeps.testHaskellDepends or []);
-          allDeps = lib.unique (
-            collectHaskellDeps hsPkgs.glean
-            ++ collectHaskellDeps hsPkgs.glean-lsp
-          );
-          # Filter out local packages (glean, glean-lsp, lmdb-clib)
-          # which are built by cabal inside the derivation, not
-          # pre-installed in the GHC package db.
-          localPkgPaths = map (p: p.outPath or null) [
-            hsPkgs.glean hsPkgs.glean-lsp hsPkgs.lmdb-clib
-          ];
-        in
-          builtins.filter (p: !(builtins.elem (p.outPath or null) localPkgPaths)) allDeps;
-
-      ghcWithDeps = hsPkgs.ghcWithPackages (_: gleanDeps);
 
       # System/C libraries needed by glean's pkgconfig-depends and C++
       # compilation.
@@ -268,13 +205,13 @@
         "-lglog"
         "-Wno-stringop-overflow"
       ];
+
+      thrift-compiler = project.hsPkgs.thrift-compiler.components.exes.thrift-compiler;
     in {
       overlays.default = overlay;
 
       packages.${system} = {
-        scip-to-glean = scip-to-glean;
-        scip-go = scip-go;
-        thrift-compiler = hsPkgs.thrift-compiler;
+        inherit scip-to-glean scip-go thrift-compiler;
 
         glean =
           pkgs.stdenv.mkDerivation {
@@ -298,7 +235,7 @@
 
           # Inject pre-built thrift-compiler so the Makefile skips building
           # hsthrift from source.
-          THRIFT_COMPILE = "${hsPkgs.thrift-compiler}/bin/thrift-compiler";
+          THRIFT_COMPILE = "${thrift-compiler}/bin/thrift-compiler";
 
           CABAL_CONFIG_FLAGS = lib.concatStringsSep " " [
             "-fuse-folly-clib"
@@ -323,6 +260,11 @@
             cat > "$HOME/.config/cabal/config" << 'EOF'
 nix: True
 EOF
+
+            # Remove hsthrift packages from cabal.project — they're
+            # pre-built in the GHC package db via haskell.nix.
+            chmod u+w cabal.project
+            sed -i '/hsthrift\//d' cabal.project
 
             runHook postConfigure
           '';
@@ -416,16 +358,25 @@ EOF
       };
 
       devShells.${system}.default =
-        pkgs.mkShell {
-          inputsFrom = [ self.packages.${system}.glean ];
-
-          THRIFT_COMPILE = "${hsPkgs.thrift-compiler}/bin/thrift-compiler";
+        (project.shellFor {
+          packages = ps: [ ps.glean ps.glean-lsp ];
+          tools = {
+            cabal = {};
+          };
+          buildInputs = with pkgs; [
+            gnumake m4 rsync pkg-config git
+            alex happy squashfsTools
+            scip-to-glean flow scip-go go
+            rust-analyzer cargo rustc
+          ] ++ systemDeps;
 
           shellHook = ''
-            echo "Glean development shell"
+            export THRIFT_COMPILE="${thrift-compiler}/bin/thrift-compiler"
+            export NIX_CFLAGS_COMPILE="${cflags}"
+            echo "Glean development shell (haskell.nix)"
             echo "  GHC: $(ghc --version)"
             echo "  Thrift compiler: $THRIFT_COMPILE"
           '';
-        };
+        });
     };
 }
