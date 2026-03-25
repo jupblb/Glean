@@ -6,9 +6,18 @@
 { pkgs, lib, src }:
 
 let
+  # Vendor Cargo dependencies for Rust SCIP test crate so
+  # rust-analyzer can build it inside the Nix sandbox.
   rustTestVendorDir = pkgs.rustPlatform.importCargoLock {
     lockFile = src + "/glean/lang/rust-scip/tests/cases/xrefs/Cargo.lock";
   };
+  rustTestCargoConfig = pkgs.writeText "cargo-config.toml" ''
+    [source.crates-io]
+    replace-with = "vendored"
+
+    [source.vendored]
+    directory = "${rustTestVendorDir}"
+  '';
 in
 
 pkgs.runCommand "glean-rendered-src" {
@@ -67,20 +76,13 @@ EOF
   find . -name '*.hs' -exec sed -i \
     's|glean/lang/scip/indexer/scip_to_glean/target/release/scip-to-glean|scip-to-glean|g' {} +
 
-  # Vendor Cargo dependencies for Rust SCIP test crate so
-  # rust-analyzer can build it inside the Nix sandbox.
   mkdir -p $out/glean/lang/rust-scip/tests/cases/xrefs/.cargo
-  cat > $out/glean/lang/rust-scip/tests/cases/xrefs/.cargo/config.toml <<CARGO
-[source.crates-io]
-replace-with = "vendored"
+  cp ${rustTestCargoConfig} $out/glean/lang/rust-scip/tests/cases/xrefs/.cargo/config.toml
 
-[source.vendored]
-directory = "${rustTestVendorDir}"
-CARGO
-
-  # Remove Haskell regression/snapshot tests that need hie-indexer
-  # to connect to a running Glean server with .hie files — not
-  # feasible inside the Nix sandbox.
+  # Remove Haskell snapshot tests from the main build — they need
+  # hie-indexer and glean binaries on PATH which aren't available
+  # during the main build's checkPhase.  They run separately via
+  # `nix flake check` (see checks.haskell-snapshots in flake.nix).
   sed -i '/^test-suite glean-snapshot-haskell$/,/^$/d' glean.cabal
   sed -i '/^test-suite glean-snapshot-codemarkup-haskell$/,/^$/d' glean.cabal
   sed -i '/^test-suite glass-regression-haskell$/,/^$/d' glean.cabal

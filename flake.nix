@@ -363,6 +363,24 @@ EOF
 
           checkPhase = ''
             runHook preCheck
+
+            # Regenerate glean.cabal to restore Haskell snapshot test
+            # suites (removed from renderedSrc for cabal2nix compat).
+            # Reapply patches and strip self-referential build-tool-depends
+            # since the binaries are already built in dist-newstyle.
+            chmod u+w glean.cabal
+            make glean.cabal
+            sed -i \
+              -e 's/libglog, //' \
+              -e 's/, libglog//' \
+              -e '/build-tool-depends: alex:alex, happy:happy/d' \
+              -e '/glean:hie-indexer/d' \
+              -e '/glean:glean$/d' \
+              glean.cabal
+
+            export PATH="$(dirname $(cabal --project-file=cabal.project -v0 list-bin exe:hie-indexer)):$PATH"
+            export PATH="$(dirname $(cabal --project-file=cabal.project -v0 list-bin exe:glean)):$PATH"
+
             make test
             runHook postCheck
           '';
