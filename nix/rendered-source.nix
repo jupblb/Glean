@@ -21,6 +21,18 @@ pkgs.runCommand "glean-rendered-src" {
 tests: True
 allow-newer: all
 
+-- Glean package flags:
+--   -opt: disable optimisation for faster dev builds
+--   -fbthrift: use HTTP transport instead of fbthrift
+--   +use-folly-clib: use the bundled folly Cabal package
+--   -clang-tests: requires clang indexer (not packaged)
+--   -hack-tests: requires hhvm (not in nixpkgs)
+--   -typescript-tests: requires lsif-tsc (not packaged)
+--   -python-tests: requires python-scip (not packaged)
+--   -dotnet-tests: requires dotnet-scip (not packaged)
+--   -java-lsif-tests: requires lsif-java (not packaged)
+--   +rust-tests: rust-analyzer is available in nixpkgs
+--   +go-tests: scip-go is built from source in flake.nix
 package glean
     flags: -opt -fbthrift +use-folly-clib
            -clang-tests -hack-tests -typescript-tests -python-tests

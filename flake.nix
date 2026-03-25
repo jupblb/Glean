@@ -65,9 +65,7 @@
                           "$out/folly-clib.cabal.in" > "$out/folly-clib.cabal"
                       '';
                     in
-                    (overrideCabal (old: {
-                      broken = false;
-                    }) (hprev.callCabal2nixWithOptions "folly-clib"
+                    (unmarkBroken (hprev.callCabal2nixWithOptions "folly-clib"
                       folly-clib-src
                       "-f-bundled-folly"
                       { libfolly = folly-avx; }));
@@ -75,10 +73,8 @@
                   # fb-util: utility libraries from Meta, built with +folly flag.
                   # Built from hsthrift git source.
                   fb-util =
-                    (overrideCabal (old: {
-                      jailbreak = true;
-                      doCheck = false;
-                      broken = false;
+                    unmarkBroken (dontCheck (doJailbreak
+                    ((overrideCabal (old: {
                       librarySystemDepends = (old.librarySystemDepends or [ ]) ++ [
                         folly-avx
                         prev.glog
@@ -99,7 +95,7 @@
                           substituteInPlace ./Util/AsanAlloc.cpp \
                             --replace-fail "#include <malloc.h>" "#include <stdlib.h>"
                         '';
-                      });
+                      }))));
 
                   # hsthrift ecosystem: use Hackage versions where
                   # possible, git source where needed.
@@ -108,8 +104,8 @@
                   thrift-lib = dontCheck (doJailbreak hprev.thrift-lib);
                   thrift-haxl = dontCheck (doJailbreak hprev.thrift-haxl);
 
-                  # thrift-compiler from git: the Hackage 0.2.0.0 version
-                  # doesn't support `package;` syntax used in Glean's
+                  # thrift-compiler from git: the nixpkgs version (0.2.0.0)
+                  # doesn't support `package` syntax used in Glean's
                   # .thrift files.
                   thrift-compiler = dontCheck (doJailbreak
                     (hprev.callCabal2nix "thrift-compiler"
@@ -118,9 +114,7 @@
                   # thrift-http from git: Glean uses the `middleware`
                   # field in ServerOptions which was added after the
                   # Hackage 0.2.0.0 release.
-                  thrift-http = overrideCabal (old: {
-                    doCheck = false;
-                    jailbreak = true;
+                  thrift-http = dontCheck (doJailbreak (overrideCabal (old: {
                     # Remove test-lib sublibrary which needs generated
                     # thrift code not present in the git source.
                     postPatch = ''
@@ -129,7 +123,7 @@
                       sed -i '/^test-suite/,/^[^ ]/{ /^[^ ]/!d; /^test-suite/d; }' thrift-http.cabal
                     '';
                   }) (hprev.callCabal2nix "thrift-http"
-                    "${hsthrift}/http" { });
+                    "${hsthrift}/http" { })));
 
                   haskell-names = unmarkBroken (dontCheck (doJailbreak hprev.haskell-names));
 
@@ -137,14 +131,13 @@
                   # conflicts with fb-util's module of the same name.
                   # Patch it out rather than downgrading (callHackage
                   # triggers infinite recursion).
-                  async = overrideCabal (old: {
-                    doCheck = false;
+                  async = dontCheck (overrideCabal (old: {
                     postPatch = ''
                       ${old.postPatch or ""}
                       sed -i '/Control\.Concurrent\.Stream/d' async.cabal
                       rm -f Control/Concurrent/Stream.hs
                     '';
-                  }) hprev.async;
+                  }) hprev.async);
                 });
           };
         };
@@ -282,8 +275,13 @@
     in {
       overlays.default = overlay;
 
-      packages.${system}.default =
-        pkgs.stdenv.mkDerivation {
+      packages.${system} = {
+        scip-to-glean = scip-to-glean;
+        scip-go = scip-go;
+        thrift-compiler = hsPkgs.thrift-compiler;
+
+        glean =
+          pkgs.stdenv.mkDerivation {
           pname = "glean";
           version = "0.2.0.0";
           src = renderedSrc;
@@ -400,9 +398,12 @@ EOF
           };
         };
 
+        default = self.packages.${system}.glean;
+      };
+
       devShells.${system}.default =
         pkgs.mkShell {
-          inputsFrom = [ self.packages.${system}.default ];
+          inputsFrom = [ self.packages.${system}.glean ];
 
           THRIFT_COMPILE = "${hsPkgs.thrift-compiler}/bin/thrift-compiler";
 
