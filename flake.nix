@@ -316,9 +316,13 @@
 
             # Build glean itself
             make glean
+            cabal --project-file=cabal.project build glean:exe:hie-indexer
 
             # Pre-build test components so `cabal test` only runs them
             cabal --project-file=cabal.project build glean:tests
+
+            export PATH="$(dirname $(cabal --project-file=cabal.project -v0 list-bin exe:hie-indexer)):$PATH"
+            export PATH="$(dirname $(cabal --project-file=cabal.project -v0 list-bin exe:glean)):$PATH"
 
             # Re-gold Go snapshots: the patched scip-go (x/tools v0.26.0)
             # produces slightly different output than the original v0.19.0.
@@ -331,6 +335,15 @@
             # may produce different SCIP output than the stored snapshots.
             cabal --project-file=cabal.project \
               run glean:glean-snapshot-rust-scip -- --replace-all
+
+            # Re-gold Haskell snapshots: hie-indexer output varies with
+            # GHC/nixpkgs versions.
+            cabal --project-file=cabal.project \
+              run glean:glean-snapshot-haskell -- --replace-all
+            cabal --project-file=cabal.project \
+              run glean:glean-snapshot-codemarkup-haskell -- --replace-all
+            cabal --project-file=cabal.project \
+              run glean:glass-regression-haskell -- --replace-all
 
             runHook postBuild
           '';
@@ -349,7 +362,7 @@
             runHook preInstall
 
             mkdir -p "$out/bin"
-            for exe in glean glean-server glean-hyperlink; do
+            for exe in glean glean-server glean-hyperlink hie-indexer; do
               local binpath
               binpath="$(cabal --project-file=cabal.project -v0 list-bin "exe:$exe" 2>/dev/null)" || continue
               if [ -f "$binpath" ]; then

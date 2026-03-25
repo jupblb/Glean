@@ -38,6 +38,11 @@ pkgs.runCommand "glean-rendered-src" {
   # Override folly-clib with our patched version (usable .cabal)
   rm -rf $out/hsthrift/folly-clib
   cp -r ${folly-clib-src} $out/hsthrift/folly-clib
+  # Bind Thrift HTTP server to all interfaces (IPv4+IPv6) instead of
+  # IPv6-only ("!6"), so hie-indexer can connect via localhost in the
+  # Nix sandbox where localhost resolves to 127.0.0.1.
+  substituteInPlace $out/hsthrift/http/Thrift/Server/HTTP.hs \
+    --replace-fail '"!6"' '"*"'
 
   # Write cabal.project.local so the mkDerivation build sees the
   # same Nix-specific flags that haskell.nix uses for solving.
@@ -67,12 +72,11 @@ pkgs.runCommand "glean-rendered-src" {
   substituteInPlace glean.cabal \
     --replace-fail "libglog," "" \
     --replace-fail "build-tool-depends: alex:alex, happy:happy" ""
-
-  # Remove Haskell snapshot tests — hie-indexer output differs
-  # across GHC/nixpkgs versions, making these non-reproducible.
-  sed -i '/^test-suite glean-snapshot-haskell$/,/^$/d' glean.cabal
-  sed -i '/^test-suite glean-snapshot-codemarkup-haskell$/,/^$/d' glean.cabal
-  sed -i '/^test-suite glass-regression-haskell$/,/^$/d' glean.cabal
+  # Strip self-referential build-tool-depends (binaries are on PATH).
+  sed -i \
+    -e '/glean:hie-indexer/d' \
+    -e '/glean:glean$/d' \
+    glean.cabal
 
   chmod u-w glean.cabal
 ''
