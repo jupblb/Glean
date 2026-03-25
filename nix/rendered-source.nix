@@ -50,33 +50,20 @@ pkgs.runCommand "glean-rendered-src" {
   rm -rf $out/hsthrift/folly-clib
   cp -r ${folly-clib-src} $out/hsthrift/folly-clib
 
-  # Nix-specific overrides in cabal.project.local
+  # Nix-specific overrides in cabal.project.local.
+  # Flags already in upstream cabal.project (tests, -opt, -fbthrift,
+  # +folly) are not repeated here.
   cat > cabal.project.local <<'EOF'
-tests: True
 allow-newer: all
 
--- Glean package flags:
---   -opt: disable optimisation for faster dev builds
---   -fbthrift: use HTTP transport instead of fbthrift
---   +use-folly-clib: use the bundled folly Cabal package
---   -clang-tests: requires clang indexer (not packaged)
---   -hack-tests: requires hhvm (not in nixpkgs)
---   -typescript-tests: requires lsif-tsc (not packaged)
---   -python-tests: requires python-scip (not packaged)
---   -dotnet-tests: requires dotnet-scip (not packaged)
---   -java-lsif-tests: requires lsif-java (not packaged)
---   +rust-tests: rust-analyzer is available in nixpkgs
---   +go-tests: scip-go is built from source in flake.nix
+-- Nix-only Glean flags: use bundled folly, disable unavailable
+-- indexer test suites, enable those we can provide.
 package glean
-    flags: -opt -fbthrift +use-folly-clib -s3-support
+    flags: +use-folly-clib -s3-support
            -clang-tests -hack-tests -typescript-tests -python-tests
            -dotnet-tests -java-lsif-tests +rust-tests +go-tests
-package lmdb-clib
-    flags: -opt
 package folly-clib
     flags: -bundled-folly
-package fb-util
-    flags: +folly
 
 EOF
 
@@ -105,8 +92,8 @@ EOF
     --replace-fail "libglog," "" \
     --replace-fail "build-tool-depends: alex:alex, happy:happy" ""
 
-  # Remove Haskell snapshot tests — they need specific hie-indexer
-  # output that may differ across GHC/nixpkgs versions.
+  # Remove Haskell snapshot tests — hie-indexer output differs
+  # across GHC/nixpkgs versions, making these non-reproducible.
   sed -i '/^test-suite glean-snapshot-haskell$/,/^$/d' glean.cabal
   sed -i '/^test-suite glean-snapshot-codemarkup-haskell$/,/^$/d' glean.cabal
   sed -i '/^test-suite glass-regression-haskell$/,/^$/d' glean.cabal

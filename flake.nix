@@ -237,18 +237,8 @@
           # hsthrift from source.
           THRIFT_COMPILE = "${thrift-compiler}/bin/thrift-compiler";
 
-          CABAL_CONFIG_FLAGS = lib.concatStringsSep " " [
-            "-fuse-folly-clib"
-            "-f-fbthrift"
-            "-f-hack-tests"
-            "-f-clang-tests"
-            "-f-typescript-tests"
-            "-f-python-tests"
-            "-f-dotnet-tests"
-            "-fgo-tests"
-            "-frust-tests"
-            "-f-java-lsif-tests"
-          ];
+          # Enable parallel GHC module compilation.
+          EXTRA_GHC_OPTS = "-j +RTS -A128m -n2m -RTS";
 
           configurePhase = ''
             runHook preConfigure
@@ -286,18 +276,18 @@ EOF
             make glean
 
             # Pre-build test components so `cabal test` only runs them
-            cabal --project-file=cabal.project $CABAL_CONFIG_FLAGS build glean:tests
+            cabal --project-file=cabal.project build glean:tests
 
             # Re-gold Go snapshots: the patched scip-go (x/tools v0.26.0)
             # produces slightly different output than the original v0.19.0.
-            cabal --project-file=cabal.project $CABAL_CONFIG_FLAGS \
+            cabal --project-file=cabal.project \
               run glean:glean-snapshot-go -- --replace-all
-            cabal --project-file=cabal.project $CABAL_CONFIG_FLAGS \
+            cabal --project-file=cabal.project \
               run glean:glass-regression-go -- --replace-all
 
             # Re-gold Rust snapshots: the nixpkgs rust-analyzer version
             # may produce different SCIP output than the stored snapshots.
-            cabal --project-file=cabal.project $CABAL_CONFIG_FLAGS \
+            cabal --project-file=cabal.project \
               run glean:glean-snapshot-rust-scip -- --replace-all
 
             runHook postBuild
@@ -305,20 +295,6 @@ EOF
 
           checkPhase = ''
             runHook preCheck
-
-            # Regenerate glean.cabal to restore Haskell snapshot test
-            # suites (removed from renderedSrc for cabal2nix compat).
-            # Reapply patches and strip self-referential build-tool-depends
-            # since the binaries are already built in dist-newstyle.
-            chmod u+w glean.cabal
-            make glean.cabal
-            sed -i \
-              -e 's/libglog, //' \
-              -e 's/, libglog//' \
-              -e '/build-tool-depends: alex:alex, happy:happy/d' \
-              -e '/glean:hie-indexer/d' \
-              -e '/glean:glean$/d' \
-              glean.cabal
 
             export PATH="$(dirname $(cabal --project-file=cabal.project -v0 list-bin exe:hie-indexer)):$PATH"
             export PATH="$(dirname $(cabal --project-file=cabal.project -v0 list-bin exe:glean)):$PATH"
