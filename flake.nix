@@ -45,7 +45,7 @@
           # glean's cxx-options (glean.cabal.in "if arch(x86_64)").
           folly-avx =
             if prev.stdenv.hostPlatform.isx86_64 then
-              prev.folly.overrideAttrs (old: {
+              final.folly.overrideAttrs (old: {
                 # Adding -march=haswell breaks the memset_benchmark
                 # link step (__folly_memset undefined reference).
                 doCheck = false;
@@ -55,9 +55,43 @@
                 };
               })
             else
-              prev.folly;
+              final.folly;
+          # glog 0.7 requires consumers to define GLOG_USE_GLOG_EXPORT
+          # and GLOG_USE_GFLAGS.  CMake carries these as
+          # INTERFACE_COMPILE_DEFINITIONS, but Cabal ignores -D flags
+          # from pkg-config.  Patch the installed headers so the macros
+          # are always set (matching how the library was built) and add
+          # a libglog.pc for Cabal/Makefile pkg-config consumers.
+          #
+          # Override glog (not a separate glog-pc) so that folly and
+          # all other dependents use the same patched derivation,
+          # avoiding duplicate-symbol errors at runtime.
+          libglog-pc = prev.writeText "libglog.pc" ''
+            Name: libglog
+            Description: Google logging library
+            Version: ${prev.glog.version}
+            Requires: gflags
+            Libs: -L@prefix@/lib -lglog
+            Cflags: -I@prefix@/include
+          '';
         in {
           inherit folly-avx;
+
+          glog = prev.glog.overrideAttrs (old: {
+            postInstall = (old.postInstall or "") + ''
+              # Auto-define the two consumer macros that glog's CMake
+              # target normally injects via INTERFACE_COMPILE_DEFINITIONS.
+              for f in $out/include/glog/logging.h $out/include/glog/flags.h; do
+                sed -i '/#ifndef GLOG_/{
+                  a #ifndef GLOG_USE_GLOG_EXPORT\n#define GLOG_USE_GLOG_EXPORT\n#endif\n#ifndef GLOG_USE_GFLAGS\n#define GLOG_USE_GFLAGS\n#endif
+                }' "$f"
+              done
+
+              mkdir -p $out/lib/pkgconfig
+              substitute ${libglog-pc} $out/lib/pkgconfig/libglog.pc \
+                --replace-fail @prefix@ $out
+            '';
+          });
 
           # libatomic is provided by GCC — no separate nixpkgs package.
           # haskell.nix needs this alias for glean's extra-libraries: atomic.
@@ -100,8 +134,6 @@
           # ── fb-util overrides ──────────────────────────────────
           {
             packages.fb-util = {
-              # glog doesn't ship pkg-config files in nixpkgs; wire
-              # it as a system dep and via compiler/linker flags.
               components.library = {
                 libs = lib.mkForce [
                   pkgs.folly-avx
@@ -111,9 +143,6 @@
                 ghcOptions = [
                   "-optl=-lglog"
                 ];
-                preBuild = ''
-                  export NIX_CFLAGS_COMPILE="''${NIX_CFLAGS_COMPILE:-} -DGFLAGS_IS_A_DLL=0 -DGLOG_USE_GLOG_EXPORT -DGLOG_USE_GFLAGS"
-                '';
               };
               postPatch = ''
                 substituteInPlace ./fb-util.cabal \
@@ -212,15 +241,6 @@
         gtest
       ];
 
-      # Workarounds for glog/gflags header issues
-      cflags = lib.concatStringsSep " " [
-        "-DGFLAGS_IS_A_DLL=0"
-        "-DGLOG_USE_GLOG_EXPORT"
-        "-DGLOG_USE_GFLAGS"
-        "-lglog"
-        "-Wno-stringop-overflow"
-      ];
-
       # Vendor Cargo dependencies for Rust SCIP test crate so
       # rust-analyzer can build it inside the Nix sandbox.
       rustTestVendorDir = pkgs.rustPlatform.importCargoLock {
@@ -262,8 +282,6 @@
           doCheck = true;
 
           buildInputs = systemDeps;
-
-          NIX_CFLAGS_COMPILE = cflags;
 
           # Inject pre-built thrift-compiler so the Makefile skips building
           # hsthrift from source.
@@ -403,7 +421,6 @@
 
           shellHook = ''
             export THRIFT_COMPILE="${thrift-compiler}/bin/thrift-compiler"
-            export NIX_CFLAGS_COMPILE="${cflags}"
             echo "Glean development shell (haskell.nix)"
             echo "  GHC: $(ghc --version)"
             echo "  Thrift compiler: $THRIFT_COMPILE"

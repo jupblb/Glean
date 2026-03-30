@@ -63,14 +63,13 @@ pkgs.runCommand "glean-rendered-src" {
   make glean.cabal
 
   # Patch the generated glean.cabal:
-  # 1. glog doesn't ship pkg-config files in nixpkgs (uses CMake
-  #    config), so strip it from pkgconfig-depends. The library
-  #    is linked via NIX_CFLAGS_COMPILE=-lglog instead.
+  # 1. Cabal's pkgconfig-depends doesn't reliably propagate -lglog
+  #    to transitive consumers, so add glog to extra-libraries.
   # 2. Strip build-tool-depends for alex/happy since they're on
   #    PATH and cabal's nix mode can't resolve them offline.
   chmod u+w glean.cabal
+  sed -i 's/extra-libraries: atomic/extra-libraries: atomic glog/' glean.cabal
   substituteInPlace glean.cabal \
-    --replace-fail "libglog," "" \
     --replace-fail "build-tool-depends: alex:alex, happy:happy" ""
   # Strip self-referential build-tool-depends (binaries are on PATH).
   sed -i \
