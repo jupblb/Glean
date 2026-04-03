@@ -259,6 +259,15 @@
       '';
 
       thrift-compiler = project.hsPkgs.thrift-compiler.components.exes.thrift-compiler;
+
+      gen-compile-commands = pkgs.writeShellScriptBin "gen-compile-commands" ''
+        rm -rf .build/dev/cxx
+        bear -- make MODE=dev cxx-libraries CXX=clang++ \
+          CXXFLAGS="-I. -Ihsthrift/common/util -Ihsthrift/folly-clib/folly -Ihsthrift/folly-clib/folly/_build \
+                    -std=c++17 -march=haswell -fPIC \
+                    -Davailable_concurrency=hardware_concurrency \
+                    -Wno-error $NIX_CFLAGS_COMPILE"
+      '';
     in {
       overlays.default = overlay;
 
@@ -411,19 +420,23 @@
           packages = ps: [ ps.glean ps.glean-lsp ];
           tools = {
             cabal = {};
+            haskell-language-server = {};
           };
           buildInputs = with pkgs; [
-            gnumake m4 rsync pkg-config git
-            alex happy squashfsTools
-            scip-to-glean flow scip-go go
-            rust-analyzer cargo rustc
+            gnumake m4 rsync pkg-config git lmdb
+            alex happy squashfsTools bear clang
+            scip-to-glean scip-go go
+            gen-compile-commands
           ] ++ systemDeps;
 
           shellHook = ''
+            export CABAL_DIR="$PWD/.cabal"
             export THRIFT_COMPILE="${thrift-compiler}/bin/thrift-compiler"
+            export EXTRA_GHC_OPTS="-j +RTS -A128m -n2m -RTS"
             echo "Glean development shell (haskell.nix)"
             echo "  GHC: $(ghc --version)"
             echo "  Thrift compiler: $THRIFT_COMPILE"
+            echo "Build: cabal update && make"
           '';
         });
     };
